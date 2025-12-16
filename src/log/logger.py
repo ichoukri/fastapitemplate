@@ -3,7 +3,13 @@ from collections import deque
 from threading import Lock, Semaphore
 
 import json
+import orjson
 from datetime import datetime
+
+from typing import Any
+
+
+DEV_MODE = os.getenv("DEV_MODE", "FALSE").upper() == "TRUE"
 
 
 class SizedLogBuffer:
@@ -143,3 +149,53 @@ class SizedLogBuffer:
             self._rsemaphore.release()
 
         return rc
+
+
+# log buffer for capturing log messages
+log_buffer = SizedLogBuffer()
+
+
+def add_serialized(
+    _logger: Any, _method_name: str, event_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """Add serialized version of the log entry."""
+
+    # Only add serialized if the buffer is enabled
+    if log_buffer.enabled():
+        # Create a subset with only the fields we want in the buffer
+        subset = {
+            "timestamp": event_dict.get("timestamp", 0),
+            "message": event_dict.get("event", ""),  # "event" is the log message
+            "level": _method_name.upper(),  # DEBUG, INFO, ERROR, etc.
+            "module": event_dict.get("module", ""),
+        }
+
+        # Serialize to JSON bytes using orjson (faster than json.dumps)
+        event_dict["serialized"] = orjson.dumps(subset)
+
+    return event_dict
+
+
+def remove_exception_in_production(
+    _logger: Any, _method_name: str, event_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """Remove exception details in production."""
+
+    if DEV_MODE is False:
+        event_dict.pop("exception", None)  # The exception message
+        event_dict.pop("exc_info", None)  # The full traceback
+
+    return event_dict
+
+
+def buffer_writer(
+    _logger: Any, _method_name: str, event_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """Write to log buffer if enabled."""
+
+    if log_buffer.enabled() and "serialized" in event_dict:
+        # Use the already-serialized version prepared by add_serialized()
+        # This avoids duplicate serialization and ensures consistency
+        serialized_bytes = event_dict["serialized"]
+        log_buffer.write(serialized_bytes.decode("utf-8"))
+    return event_dict
