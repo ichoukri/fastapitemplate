@@ -1,3 +1,3 @@
-from .logger import SizedLogBuffer
+from .logger import logger, configure
 
-__all__ = ["SizedLogBuffer"]
+__all__ = ["logger", "configure"]
